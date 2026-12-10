@@ -1,30 +1,8 @@
-from datetime import datetime, timezone
+import locale
 
-from fastapi import FastAPI
+from controllers.ticket_controller import app
 
-app = FastAPI(title="Helpdesk API")
+if __name__ == "__main__":
+    import uvicorn
 
-
-@app.get("/")
-def root():
-    return {"name": "Helpdesk API"}
-
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}
-
-
-@app.get("/info")
-def info():
-    return {
-        "version": "1.0.0",
-        "description": "Система обработки заявок технической поддержки"
-    }
-
-@app.get("/time")
-def get_time():
-    return {
-        "local_time": datetime.now().astimezone().isoformat(),
-        "utc_time": datetime.now(timezone.utc).isoformat()
-    }
+    uvicorn.run(app, host=locale, port=8000)

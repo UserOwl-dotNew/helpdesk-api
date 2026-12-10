@@ -15,6 +15,8 @@
 3. Установить зависимости: `pip install -r requirements.txt`
 4. Запустить сервер: `uvicorn main:app --reload`
 
+P.s если PowerShell запрещает запуск скриптов: `Set-executionPolicy -Scope Process -ExecutionPolicy Bypass`
+
 ## Маршруты
 
 | Метод | Маршрут | Описание |
