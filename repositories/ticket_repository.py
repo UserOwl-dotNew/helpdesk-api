@@ -1,7 +1,7 @@
 import logging
 from typing import List
 
-from models import Ticket
+from models.models import Ticket
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s -%(levelname)s - %(message)s')
 
@@ -33,5 +33,3 @@ class TicketRepository:
 
     def delete_ticket(self, ticket_id: int):
         return self.tickets.pop(ticket_id)
-
-

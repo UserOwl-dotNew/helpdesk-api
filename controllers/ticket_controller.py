@@ -1,10 +1,9 @@
 import logging
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, Request, Response
-from pydantic.v1 import BaseModel
+from fastapi import FastAPI
 
-from models import Ticket, NewTicketRequest, UpdateTicketRequest
+from models.schemas import UpdateTicketRequest, NewTicketRequest
 from services.ticket_service import TicketService
 
 app = FastAPI(title="Helpdesk API")
@@ -71,8 +70,3 @@ def update_some_fields(new_ticket: UpdateTicketRequest, ticket_id: int):
 @app.delete("/tickets/{ticket_id}")
 def delete_ticket(ticket_id: int):
     return ticket_service.delete_ticket(ticket_id)
-
-
-
-
-
