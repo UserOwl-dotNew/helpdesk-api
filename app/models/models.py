@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
@@ -19,9 +19,11 @@ class Status(Enum):
 
 
 class Ticket(BaseModel):
-    id: Optional[int] = Field(None, description="Unique identifier for the ticket.")
-    title: str = Field(None, min_length=1, description="Title of the ticket.")
-    description: str = Field(None, min_length=1, description="Detailed description of the ticket.")
-    status: Status = Field(Status.NEW, description="Status of the ticket.")
-    priority: Priority = Field(Priority.NORMAL, description="Priority of the ticket")
-    created_at: float = Field(datetime.now().timestamp(), description="Timestamp of when the ticket was created.")
+    id: Optional[int] = None
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    status: Status = Status.NEW
+    priority: Priority = Priority.NORMAL
+    created_at: float = Field(
+        default_factory=lambda: datetime.now(timezone.utc).timestamp()
+    )

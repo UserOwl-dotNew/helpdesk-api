@@ -1,13 +1,10 @@
-
-import logging
-
 from fastapi import APIRouter
+
 from app.models.schemas import UpdateTicketRequest, NewTicketRequest
 from app.services.ticket_service import TicketService
 
 router = APIRouter()
 ticket_service = TicketService()
-logger = logging.getLogger(__name__)
 
 
 @router.post("", status_code=201)
@@ -22,9 +19,7 @@ def get_tickets():
 
 @router.get("/count")
 def get_tickets_count():
-    logger.info("/tickets/count")
-    count = ticket_service.get_tickets_count()
-    return {"count": count}
+    return {"count": ticket_service.get_tickets_count()}
 
 
 @router.get("/{ticket_id}")
@@ -34,7 +29,6 @@ def get_ticket(ticket_id: int):
 
 @router.patch("/{ticket_id}")
 def update_some_fields(new_ticket: UpdateTicketRequest, ticket_id: int):
-    logger.info(f"/tickets/{ticket_id}")
     return ticket_service.update_ticket(new_ticket, ticket_id)
 
 

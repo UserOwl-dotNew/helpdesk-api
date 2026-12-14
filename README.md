@@ -1,21 +1,29 @@
 # Helpdesk API
 
-Серверное приложение для обработки заявок технической поддержки.
+Учебное серверное приложение для обработки заявок технической поддержки.
 
 ## Используемые технологии
 
 - Python 3.11+
-- FastAPI
-- Uvicorn
+- FastAPI, Pydantic, Uvicorn
+- python-dotenv
 
-## Запуск приложения
+## Запуск (Windows PowerShell)
 
-1. Создать виртуальное окружение: `python -m venv .venv`
-2. Активировать окружение: `.\.venv\Scripts\Activate.ps1`
-3. Установить зависимости: `pip install -r requirements.txt`
-4. Запустить сервер: `uvicorn main:app --reload`
+Из корневого каталога проекта:
 
-P.s если PowerShell запрещает запуск скриптов: `Set-executionPolicy -Scope Process -ExecutionPolicy Bypass`
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python -m uvicorn app.main:app --reload
+```
+
+Если `.env` уже существует, не перезаписывайте его. Переменные окружения имеют приоритет над `.env`.
+Если PowerShell запрещает запуск скриптов, используйте `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
+
+Swagger UI: http://127.0.0.1:8000/docs
 
 ## Маршруты
 
@@ -24,8 +32,22 @@ P.s если PowerShell запрещает запуск скриптов: `Set-e
 | GET | / | Название приложения |
 | GET | /health | Проверка работоспособности |
 | GET | /info | Информация о приложении |
-| GET | /time | Текущее время сервера |
+| GET | /time | Локальное и UTC-время сервера |
+| GET | /system/version | Версия приложения |
+| POST | /tickets | Создание заявки |
+| GET | /tickets | Получение всех заявок |
+| GET | /tickets/count | Количество заявок |
+| GET | /tickets/{ticket_id} | Получение заявки по ID |
+| PATCH | /tickets/{ticket_id} | Частичное обновление заявки |
+| DELETE | /tickets/{ticket_id} | Удаление заявки |
 
-## Документация
+PATCH принимает только изменяемые поля, например `{"status":"RESOLVED"}`.
+Передача явного `null` для полей заявки не допускается. Несуществующая заявка возвращает 404.
+Данные хранятся в оперативной памяти и сбрасываются после перезапуска.
 
-Swagger UI: http://127.0.0.1:8000/docs
+## Тесты
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
