@@ -1,7 +1,7 @@
 import logging
 from typing import List
 
-from models.models import Ticket
+from app.models.models import Ticket
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s -%(levelname)s - %(message)s')
 

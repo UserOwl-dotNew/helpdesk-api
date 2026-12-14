@@ -2,9 +2,9 @@ import logging
 
 from fastapi import HTTPException
 
-from mapper.TicketMapper import to_ticket_entity, to_ticket_dto, update_to_ticket_entity
-from repositories.ticket_repository import TicketRepository
-from models.schemas import UpdateTicketRequest, TicketDto, NewTicketRequest
+from app.mapper.TicketMapper import to_ticket_entity, to_ticket_dto, update_to_ticket_entity
+from app.repositories.ticket_repository import TicketRepository
+from app.models.schemas import UpdateTicketRequest, TicketDto, NewTicketRequest
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s -%(levelname)s - %(message)s')
 

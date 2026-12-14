@@ -1,5 +1,5 @@
-from models.models import Ticket, Status, Priority
-from models.schemas import UpdateTicketRequest, TicketDto, NewTicketRequest
+from app.models.models import Ticket, Status, Priority
+from app.models.schemas import UpdateTicketRequest, TicketDto, NewTicketRequest
 
 
 def to_ticket_entity(ticket: NewTicketRequest) -> Ticket:

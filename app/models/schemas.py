@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from models import Status, Priority
+from app.models.models import Status, Priority
 
 
 class NewTicketRequest(BaseModel):
