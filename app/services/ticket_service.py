@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 
 
 class TicketService:
-    def __init__(self):
-        self.ticket_repo = TicketRepository()
+    def __init__(self, ticket_repo: TicketRepository):
+        self.ticket_repo = ticket_repo
 
     def get_ticket_or_404(self, ticket_id: int) -> Ticket:
         ticket = self.ticket_repo.get_ticket_by_id(ticket_id)
@@ -43,12 +43,8 @@ class TicketService:
             ticket_id: int
     ) -> TicketDto:
 
-        ticket = self.get_ticket_or_404(ticket_id)
-
         updates = new_ticket.model_dump(exclude_unset=True)
-        updated_ticket = ticket.model_copy(update=updates)
-
-        entity = self.ticket_repo.update_ticket(updated_ticket)
+        entity = self.ticket_repo.update_ticket(ticket_id, updates)
 
         if entity is None:
             raise HTTPException(

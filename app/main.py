@@ -1,8 +1,8 @@
 import logging
 
-import psycopg
 import uvicorn
 from fastapi import FastAPI
+from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeoutError
 
 from app.api.routes.another_routes import database_exception_handler
 from app.core.database import DatabaseConfigurationError
@@ -21,7 +21,8 @@ app = FastAPI(
     version=APP_VERSION
 )
 
-app.add_exception_handler(psycopg.OperationalError, database_exception_handler)
+app.add_exception_handler(OperationalError, database_exception_handler)
+app.add_exception_handler(DatabaseTimeoutError, database_exception_handler)
 app.add_exception_handler(DatabaseConfigurationError, database_exception_handler)
 
 app.include_router(

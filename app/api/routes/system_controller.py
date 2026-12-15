@@ -1,10 +1,11 @@
-
 from datetime import datetime, timezone
 
 from fastapi import APIRouter
+from sqlalchemy import select
 
 from app.core.config import APP_NAME, APP_VERSION
-from app.core.database import get_connection
+
+from app.core.database import DbSession
 
 router = APIRouter()
 
@@ -43,9 +44,7 @@ def get_version():
 
 
 @router.get("/health/db")
-def database_health():
-    with get_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute("SELECT 1")
+def database_health(session: DbSession):
+    session.execute(select(1)).scalar_one()
 
     return {"status": "ok"}

@@ -1,17 +1,14 @@
 import logging
 
-import psycopg
 from fastapi import Request
 from fastapi.responses import JSONResponse
-
-from app.core.database import DatabaseConfigurationError
 
 logger = logging.getLogger(__name__)
 
 
 async def database_exception_handler(
     request: Request,
-    exc: psycopg.OperationalError | DatabaseConfigurationError,
+    exc: Exception,
 ):
     logger.error("Database operation unavailable")
     return JSONResponse(

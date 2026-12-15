@@ -6,18 +6,16 @@ from unittest.mock import patch
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-import time
 import unittest
 from datetime import datetime
 
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from app.api.routes.ticket_controller import ticket_service
 from app.core.config import APP_NAME, APP_VERSION
 from app.core import database
 from app.main import app
-from app.models.models import Ticket
-from app.repositories.ticket_repository import TicketRepository
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "Set TEST_DATABASE_URL for PostgreSQL integration tests")
@@ -43,7 +41,22 @@ class HelpdeskApiTest(unittest.TestCase):
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            conn.execute("""
+                INSERT INTO tickets (title, description, status, priority, created_at)
+                VALUES ('Legacy ticket', 'Created before Alembic', 'RESOLVED', 'HIGH',
+                        '2025-01-01 10:00:00+00')
+            """)
+            cls.legacy_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
+
+        database.engine.dispose()
         cls.enterClassContext(patch.object(database, "DATABASE_URL", cls.test_dsn))
+        cls.addClassCleanup(database.engine.dispose)
+        config = Config("alembic.ini")
+        command.stamp(config, "0001")
+        command.upgrade(config, "head")
+        command.upgrade(config, "head")
+        with psycopg.connect(cls.test_dsn) as conn:
+            cls.migrated_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
 
     @staticmethod
     def drop_test_schema(dsn, schema):
@@ -53,7 +66,6 @@ class HelpdeskApiTest(unittest.TestCase):
     def setUp(self):
         with psycopg.connect(self.test_dsn) as conn:
             conn.execute("TRUNCATE TABLE tickets RESTART IDENTITY")
-        ticket_service.ticket_repo = TicketRepository()
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -96,18 +108,25 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(self.client.get("/tickets/3").json(), third)
         self.assertEqual(self.client.get("/tickets/count").json(), {"count": 3})
 
-    def test_persistence_across_repository_instances(self):
+    def test_persistence_across_requests(self):
         result = self.create()
-        ticket_service.ticket_repo = TicketRepository()
         self.assertEqual(self.client.get("/tickets/1").json(), result)
 
     def test_partial_update(self):
         before = self.create()
-        timestamp = ticket_service.ticket_repo.get_ticket_by_id(1).created_at
+        with psycopg.connect(self.test_dsn) as conn:
+            timestamp = conn.execute("SELECT created_at FROM tickets WHERE id = 1").fetchone()[0]
         response = self.client.patch("/tickets/1", json={"status": "RESOLVED"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {**before, "status": "RESOLVED"})
-        self.assertEqual(ticket_service.ticket_repo.get_ticket_by_id(1).created_at, timestamp)
+        with psycopg.connect(self.test_dsn) as conn:
+            created_at, updated_at, category = conn.execute(
+                "SELECT created_at, updated_at, category FROM tickets WHERE id = 1"
+            ).fetchone()
+        self.assertEqual(created_at, timestamp)
+        self.assertIsNotNone(updated_at)
+        self.assertGreaterEqual(updated_at, created_at)
+        self.assertEqual(category, "GENERAL")
         self.assertEqual(self.client.get("/tickets/1").json(), response.json())
 
     def test_full_update(self):
@@ -149,11 +168,10 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertNotIn("Sensitive ticket title", output)
         self.assertNotIn("The server is not responding", output)
 
-    def test_created_at(self):
-        first = Ticket(title="First", description="Description")
-        time.sleep(0.01)
-        second = Ticket(title="Second", description="Description")
-        self.assertGreater(second.created_at, first.created_at)
+    def test_migration_preserves_existing_ticket(self):
+        expected = [(*row, None, "GENERAL") for row in self.legacy_rows]
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(self.migrated_rows, expected)
 
 
 if __name__ == "__main__":

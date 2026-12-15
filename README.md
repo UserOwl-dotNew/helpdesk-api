@@ -1,78 +1,108 @@
-# Helpdesk API
+# Helpdesk API · лабораторная №6
 
-Учебное серверное приложение для обработки заявок технической поддержки.
+API обработки заявок технической поддержки. Python 3.11+, FastAPI, Pydantic,
+Uvicorn, PostgreSQL, Psycopg 3, SQLAlchemy 2 и Alembic.
 
-## Используемые технологии
+Исходный репозиторий — [UserOwl-dotNew/helpdesk-api](https://github.com/UserOwl-dotNew/helpdesk-api), коммит `d7d299e`.
 
-- Python 3.11+
-- FastAPI, Pydantic, Uvicorn
-- python-dotenv
-- PostgreSQL, Psycopg 3
+## Установка в Windows PowerShell
 
-## Запуск (Windows PowerShell)
-
-Из корневого каталога проекта:
+Распакуйте архив в корень проекта с заменой совпадающих файлов. Откройте в
+этом каталоге PowerShell и остановите ранее запущенный API перед миграцией.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+if (-not (Test-Path .venv)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# Заполните DATABASE_URL в .env перед запуском.
-python -m uvicorn app.main:app --reload
 ```
 
-Если `.env` уже существует, не перезаписывайте его. Переменные окружения имеют приоритет над `.env`.
-Если PowerShell запрещает запуск скриптов, используйте `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
-
-Swagger UI: http://127.0.0.1:8000/docs
-
-## Маршруты
-
-| Метод | Маршрут | Описание |
-|---|---|---|
-| GET | / | Название приложения |
-| GET | /health | Проверка работоспособности |
-| GET | /health/db | Проверка доступности PostgreSQL |
-| GET | /info | Информация о приложении |
-| GET | /time | Локальное и UTC-время сервера |
-| GET | /system/version | Версия приложения |
-| POST | /tickets | Создание заявки |
-| GET | /tickets | Получение всех заявок |
-| GET | /tickets/count | Количество заявок |
-| GET | /tickets/{ticket_id} | Получение заявки по ID |
-| PATCH | /tickets/{ticket_id} | Частичное обновление заявки |
-| DELETE | /tickets/{ticket_id} | Удаление заявки |
-
-PATCH принимает только изменяемые поля, например `{"status":"RESOLVED"}`.
-Передача явного `null` для полей заявки не допускается. Несуществующая заявка возвращает 404.
-Данные хранятся в PostgreSQL и сохраняются после перезапуска API.
-
-## PostgreSQL
-
-Для запуска нужна существующая база `helpdesk_db` с таблицей `public.tickets` и правами SELECT, INSERT, UPDATE, DELETE для пользователя приложения. Столбцы: `id` (BIGINT IDENTITY), `title`, `description`, `status`, `priority`, `created_at` (TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP). Для новой базы используйте SQL из лабораторной №5.
-
-Укажите в `.env` свою строку подключения, например:
+В `.env` задайте строку подключения к своей PostgreSQL. Если она уже задана,
+используйте её. Переменная окружения `DATABASE_URL` имеет приоритет.
 
 ```dotenv
 DATABASE_URL=postgresql://helpdesk_user:YOUR_PASSWORD@localhost:5432/helpdesk_db
 ```
 
-Не публикуйте `.env`. При недоступности БД маршруты, использующие PostgreSQL, возвращают 503 без раскрытия строки подключения. `/health` остаётся доступным.
+База должна быть создана заранее. Для миграций подключитесь под владельцем
+таблицы с правами на создание таблиц в используемой схеме.
+
+## Миграция
+
+Убедитесь, что в pgAdmin и в `DATABASE_URL` выбраны одна база и одна схема
+(обычно `public`). Перед изменением существующей базы сделайте резервную копию.
+
+```sql
+SELECT current_database(), current_schema(),
+       to_regclass('tickets') AS tickets,
+       to_regclass('alembic_version') AS alembic_version;
+```
+
+- **База из лабораторной №5.** Если есть `tickets` с шестью исходными полями
+  и Alembic ещё не подключён, сначала сверяйте её схему с
+  `alembic/versions/0001_create_tickets.py`. В pgAdmin запросы для сверки
+  приведены в [CHECK_REQUESTS.md](CHECK_REQUESTS.md). Затем отметьте
+  существующую схему начальной ревизией:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m alembic stamp 0001
+  ```
+
+- **Пустая база.** Сразу переходите к `upgrade head`. Ревизия `0001`
+  создаст таблицу.
+- **Alembic уже подключён.** Проверьте `python -m alembic current` в
+  окружении проекта. Если ревизия входит в цепочку `0001 → 0002 → 0003`,
+  используйте `upgrade head` с текущей ревизии. Если ревизия другая или
+  схема расходится с описанной, сначала выясните причину расхождения.
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic check
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Ожидаемая ревизия — `0003 (head)`. Swagger UI доступен по адресу
+[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+Для предварительной проверки SQL на базе из ЛР №5 выполните
+`python -m alembic upgrade 0001:head --sql` в окружении проекта.
+
+## Маршруты
+
+| Метод | Путь | Результат |
+|---|---|---|
+| GET | `/` | Название приложения |
+| GET | `/health` | Доступность API |
+| GET | `/health/db` | Доступность PostgreSQL |
+| GET | `/info` | Информация о приложении |
+| GET | `/time` | Локальное и UTC-время сервера |
+| GET | `/system/version` | Версия приложения |
+| POST | `/tickets` | Создание заявки |
+| GET | `/tickets` | Список заявок по ID |
+| GET | `/tickets/count` | Количество заявок |
+| GET | `/tickets/{ticket_id}` | Заявка по ID |
+| PATCH | `/tickets/{ticket_id}` | Частичное обновление |
+| DELETE | `/tickets/{ticket_id}` | Удаление и возврат удалённой заявки |
+
+В ответе по заявке четыре исходных поля — `title`, `description`, `status`,
+`priority`. ID для ручной проверки возьмите из PostgreSQL. Поля
+`updated_at` и `category` проверяются SQL-запросом.
+
+- [CHECK_REQUESTS.md](CHECK_REQUESTS.md) — проверка схемы и HTTP-запросы.
+- [REPORT_ANSWERS.md](REPORT_ANSWERS.md) — отчёт и контрольные вопросы.
 
 ## Тесты
 
 ```powershell
-python -m pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-По умолчанию запускаются регрессионные тесты с mock-объектами; реальные интеграционные тесты пропускаются. Для них используйте отдельную тестовую базу и роль с правом CREATE SCHEMA. Например, после создания `helpdesk_test_db` укажите в PowerShell:
+Для интеграционных тестов задайте `TEST_DATABASE_URL` для отдельной тестовой
+базы. Её пользователь должен иметь право CREATE SCHEMA. Тесты создают и
+удаляют свою временную схему.
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql://test_user:YOUR_PASSWORD@localhost:5432/helpdesk_test_db"
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 Remove-Item Env:TEST_DATABASE_URL
 ```
-
-Тесты создают отдельную случайно именованную схему, очищают только её таблицу между сценариями и удаляют эту схему при завершении. Не указывайте рабочую базу.

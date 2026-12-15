@@ -1,37 +1,47 @@
-from fastapi import APIRouter
+from typing import Annotated
 
-from app.models.schemas import UpdateTicketRequest, NewTicketRequest
+from fastapi import APIRouter, Depends
+
+from app.core.database import DbSession
+from app.models.schemas import NewTicketRequest, UpdateTicketRequest
+from app.repositories.ticket_repository import TicketRepository
 from app.services.ticket_service import TicketService
 
 router = APIRouter()
-ticket_service = TicketService()
+
+
+def get_ticket_service(session: DbSession) -> TicketService:
+    return TicketService(TicketRepository(session))
+
+
+TicketServiceDep = Annotated[TicketService, Depends(get_ticket_service)]
 
 
 @router.post("", status_code=201)
-def create_ticket(ticket: NewTicketRequest):
+def create_ticket(ticket: NewTicketRequest, ticket_service: TicketServiceDep):
     return ticket_service.create_ticket(ticket)
 
 
 @router.get("")
-def get_tickets():
+def get_tickets(ticket_service: TicketServiceDep):
     return ticket_service.get_tickets()
 
 
 @router.get("/count")
-def get_tickets_count():
+def get_tickets_count(ticket_service: TicketServiceDep):
     return {"count": ticket_service.get_tickets_count()}
 
 
 @router.get("/{ticket_id}")
-def get_ticket(ticket_id: int):
+def get_ticket(ticket_id: int, ticket_service: TicketServiceDep):
     return ticket_service.get_ticket_by_id(ticket_id)
 
 
 @router.patch("/{ticket_id}")
-def update_some_fields(new_ticket: UpdateTicketRequest, ticket_id: int):
+def update_some_fields(new_ticket: UpdateTicketRequest, ticket_id: int, ticket_service: TicketServiceDep):
     return ticket_service.update_ticket(new_ticket, ticket_id)
 
 
 @router.delete("/{ticket_id}")
-def delete_ticket(ticket_id: int):
+def delete_ticket(ticket_id: int, ticket_service: TicketServiceDep):
     return ticket_service.delete_ticket(ticket_id)
