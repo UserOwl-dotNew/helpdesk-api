@@ -13,6 +13,9 @@ from alembic import command
 from alembic.config import Config
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import event, select
+
+from app.models.models import Comment
 
 from app.core.config import APP_NAME, APP_VERSION
 from app.core import database
@@ -98,7 +101,11 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(set(result), {"id", "owner_id", "title", "description", "status", "priority"})
         self.assertEqual(result["id"], 1)
         self.assertIsNone(result["owner_id"])
-        self.assertEqual(self.client.get("/tickets").json(), [result])
+        page = self.client.get("/tickets").json()
+        item, = page["items"]
+        self.assertEqual({key: item[key] for key in result}, result)
+        self.assertIsNone(item["owner"])
+        self.assertEqual(page["total"], 1)
         self.assertEqual(self.client.get("/tickets/1").json(), result)
         self.assertEqual(self.client.get("/tickets/count").json(), {"count": 1})
 
@@ -233,7 +240,10 @@ class HelpdeskApiTest(unittest.TestCase):
             self.assertEqual(comment["text"], message.strip())
             self.assertIsNotNone(datetime.fromisoformat(comment["created_at"]).tzinfo)
             comments.append(comment)
-        self.assertEqual(self.client.get(path).json(), comments)
+        self.assertEqual(self.client.get(path).json(), [
+            {**comment, "author": {"id": user_id, "display_name": "Support Operator"}}
+            for comment in comments
+        ])
         self.assertEqual(self.client.delete(f"/tickets/{ticket_id}").status_code, 200)
         self.assertEqual(self.client.get(path).status_code, 404)
         with psycopg.connect(self.test_dsn) as conn:
@@ -269,6 +279,85 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual(self.client.get(path).json(), [])
 
+
+    def test_pagination_filters_and_sorting(self):
+        owner = self.create_user()
+        with psycopg.connect(self.test_dsn) as conn:
+            conn.execute("""
+                INSERT INTO tickets (title, description, owner_id, status, priority, created_at)
+                SELECT 'Printer ' || n, 'Lab description', %s, 'IN_PROGRESS',
+                       CASE WHEN n = 1 THEN 'HIGH' WHEN n = 2 THEN 'NORMAL' ELSE 'LOW' END,
+                       '2026-02-01T00:00:00Z'::timestamptz
+                FROM generate_series(1, 120) AS n
+            """, (owner,))
+            conn.execute("""
+                INSERT INTO tickets (title, description, status, created_at)
+                VALUES ('Other', 'Contains 100% literally', 'NEW', '2026-01-01T00:00:00Z')
+            """)
+        filters = {
+            "status": "in_progress", "owner_id": owner, "search": "PRINTER",
+            "created_after": "2026-01-31T00:00:00Z", "limit": 100,
+        }
+        first = self.client.get("/tickets", params=filters).json()
+        second = self.client.get("/tickets", params={**filters, "offset": 100}).json()
+        self.assertEqual((first["total"], second["total"]), (120, 120))
+        self.assertEqual((len(first["items"]), len(second["items"])), (100, 20))
+        ids = [row["id"] for row in first["items"] + second["items"]]
+        self.assertEqual(ids, list(range(120, 0, -1)))
+        self.assertEqual(first["items"][0]["owner"]["id"], owner)
+        priority = self.client.get("/tickets", params={**filters, "sort": "priority", "limit": 3}).json()
+        self.assertEqual([row["priority"] for row in priority["items"]], ["HIGH", "NORMAL", "LOW"])
+        literal = self.client.get("/tickets", params={"search": "%"}).json()
+        self.assertEqual([row["title"] for row in literal["items"]], ["Other"])
+        self.assertEqual(self.client.get("/tickets", params={"search": "missing", "limit": 4}).json(),
+                         {"items": [], "total": 0, "offset": 0, "limit": 4})
+        self.assertEqual(self.client.get("/tickets", params={**filters, "offset": 120}).json(),
+                         {"items": [], "total": 120, "offset": 120, "limit": 100})
+
+    def test_invalid_ticket_filters(self):
+        for params in (
+            {"limit": 0}, {"limit": 101}, {"offset": -1}, {"sort": "title"},
+            {"status": "wrong"}, {"owner_id": 0}, {"created_after": "not-a-date"},
+            {"search": "   "},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get("/tickets", params=params).status_code, 422)
+
+    def test_author_queries_with_and_without_eager_loading(self):
+        ticket_id = self.create()["id"]
+        with psycopg.connect(self.test_dsn) as conn:
+            conn.execute("""
+                INSERT INTO users (email, display_name)
+                SELECT 'author' || n || '@example.com', 'Author ' || n
+                FROM generate_series(1, 3) AS n
+            """)
+            conn.execute("""
+                INSERT INTO comments (ticket_id, author_id, text)
+                SELECT %s, id, 'Lab comment' FROM users
+            """, (ticket_id,))
+
+        statements = []
+
+        def count_select(conn, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(database.engine, "before_cursor_execute", count_select)
+        try:
+            with database.SessionLocal() as session:
+                comments = session.scalars(
+                    select(Comment).where(Comment.ticket_id == ticket_id)
+                ).all()
+                self.assertEqual(len([comment.author.display_name for comment in comments]), 3)
+            self.assertEqual(len(statements), 4)
+
+            statements.clear()
+            response = self.client.get(f"/tickets/{ticket_id}/comments")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len({comment["author"]["id"] for comment in response.json()}), 3)
+            self.assertEqual(len(statements), 1)
+        finally:
+            event.remove(database.engine, "before_cursor_execute", count_select)
 
 
 if __name__ == "__main__":

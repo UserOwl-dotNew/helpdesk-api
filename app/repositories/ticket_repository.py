@@ -1,7 +1,8 @@
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session, joinedload
 
-from app.models.models import Ticket
+from app.models.models import Priority, Ticket
+from app.models.schemas import TicketFilters
 
 
 class TicketRepository:
@@ -14,5 +15,38 @@ class TicketRepository:
     def get_tickets_count(self) -> int:
         return self.session.execute(select(func.count()).select_from(Ticket)).scalar_one()
 
-    def get_tickets(self) -> list[Ticket]:
-        return list(self.session.scalars(select(Ticket).order_by(Ticket.id)))
+    def get_tickets(self, filters: TicketFilters) -> tuple[list[Ticket], int]:
+        conditions = []
+        if filters.status is not None:
+            conditions.append(Ticket.status == filters.status)
+        if filters.owner_id is not None:
+            conditions.append(Ticket.owner_id == filters.owner_id)
+        if filters.created_after is not None:
+            conditions.append(Ticket.created_at > filters.created_after)
+        if filters.search is not None:
+            conditions.append(or_(
+                Ticket.title.icontains(filters.search, autoescape=True),
+                Ticket.description.icontains(filters.search, autoescape=True),
+            ))
+
+        total = self.session.execute(
+            select(func.count()).select_from(Ticket).where(*conditions)
+        ).scalar_one()
+        ordering = [Ticket.created_at.desc(), Ticket.id.desc()]
+        if filters.sort == "priority":
+            rank = case(
+                (Ticket.priority == Priority.HIGH, 3),
+                (Ticket.priority == Priority.NORMAL, 2),
+                else_=1,
+            )
+            ordering.insert(0, rank.desc())
+
+        page = self.session.scalars(
+            select(Ticket)
+            .options(joinedload(Ticket.owner))
+            .where(*conditions)
+            .order_by(*ordering)
+            .limit(filters.limit)
+            .offset(filters.offset)
+        ).all()
+        return list(page), total

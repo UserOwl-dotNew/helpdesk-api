@@ -31,13 +31,13 @@ def main():
                     if inspect(conn).has_table("alembic_version"):
                         revisions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
                         if revisions:
-                            if len(revisions) != 1 or revisions[0] not in {"0001_lab5", "0002_updated_at", "0003_category"}:
+                            if len(revisions) != 1 or revisions[0] not in {"0001", "0002", "0003", "0004", "0005"}:
                                 raise RuntimeError("Unexpected Alembic revision; refusing to alter the database.")
                             print("Baseline already registered:", revisions[0])
                             return
             finally:
                 owner_engine.dispose()
-            command.upgrade(config, "0001_lab5")
+            command.upgrade(config, "0001")
             print("Baseline registered.")
         elif args.action == "upgrade":
             command.upgrade(config, "head")

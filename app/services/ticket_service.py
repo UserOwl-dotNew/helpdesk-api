@@ -2,11 +2,14 @@ import logging
 
 from fastapi import HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.mapper.TicketMapper import to_ticket_dto, to_ticket_entity
 from app.models.models import Comment, Status, Ticket, User
-from app.models.schemas import CommentDto, NewCommentRequest, NewTicketRequest, TicketDto, UpdateTicketRequest
+from app.models.schemas import (
+    CommentDto, CommentListItem, NewCommentRequest, NewTicketRequest,
+    TicketDto, TicketFilters, TicketListItem, TicketPage, UpdateTicketRequest,
+)
 from app.repositories.ticket_repository import TicketRepository
 
 logger = logging.getLogger(__name__)
@@ -55,8 +58,14 @@ class TicketService:
     def get_tickets_count(self) -> int:
         return self.ticket_repo.get_tickets_count()
 
-    def get_tickets(self) -> list[TicketDto]:
-        return [to_ticket_dto(ticket) for ticket in self.ticket_repo.get_tickets()]
+    def get_tickets(self, filters: TicketFilters) -> TicketPage:
+        tickets, total = self.ticket_repo.get_tickets(filters)
+        return TicketPage(
+            items=[TicketListItem.model_validate(ticket) for ticket in tickets],
+            total=total,
+            limit=filters.limit,
+            offset=filters.offset,
+        )
 
     def update_ticket(self, new_ticket: UpdateTicketRequest, ticket_id: int) -> TicketDto:
         updates = new_ticket.model_dump(exclude_unset=True)
@@ -99,15 +108,16 @@ class TicketService:
             self.session.flush()
             return CommentDto.model_validate(comment)
 
-    def get_comments(self, ticket_id: int) -> list[CommentDto]:
+    def get_comments(self, ticket_id: int) -> list[CommentListItem]:
         # A single query distinguishes a missing ticket from a ticket with no comments.
         rows = self.session.execute(
             select(Comment)
             .select_from(Ticket)
             .outerjoin(Ticket.comments)
+            .options(joinedload(Comment.author))
             .where(Ticket.id == ticket_id)
             .order_by(Comment.id)
         ).scalars().all()
         if not rows:
             raise HTTPException(404, f"Ticket not found with id={ticket_id}")
-        return [CommentDto.model_validate(comment) for comment in rows if comment is not None]
+        return [CommentListItem.model_validate(comment) for comment in rows if comment is not None]

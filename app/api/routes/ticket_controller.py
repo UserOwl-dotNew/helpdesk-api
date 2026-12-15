@@ -1,9 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.core.database import DbSession
-from app.models.schemas import CommentDto, NewCommentRequest, NewTicketRequest, TicketDto, UpdateTicketRequest
+from app.models.schemas import (
+    CommentDto, CommentListItem, NewCommentRequest, NewTicketRequest,
+    TicketDto, TicketFilters, TicketPage, UpdateTicketRequest,
+)
 from app.services.ticket_service import TicketService
 
 router = APIRouter()
@@ -22,8 +25,10 @@ def create_ticket(ticket: NewTicketRequest, ticket_service: TicketServiceDep) ->
 
 
 @router.get("")
-def get_tickets(ticket_service: TicketServiceDep) -> list[TicketDto]:
-    return ticket_service.get_tickets()
+def get_tickets(
+    filters: Annotated[TicketFilters, Query()], ticket_service: TicketServiceDep
+) -> TicketPage:
+    return ticket_service.get_tickets(filters)
 
 
 @router.get("/count")
@@ -54,5 +59,5 @@ def create_comment(
 
 
 @router.get("/{ticket_id}/comments")
-def get_comments(ticket_id: int, ticket_service: TicketServiceDep) -> list[CommentDto]:
+def get_comments(ticket_id: int, ticket_service: TicketServiceDep) -> list[CommentListItem]:
     return ticket_service.get_comments(ticket_id)

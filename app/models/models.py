@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SqlEnum
-from sqlalchemy import ForeignKey, Identity, String, Text, UniqueConstraint, func, text
+from sqlalchemy import ForeignKey, Identity, Index, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -58,6 +58,9 @@ class Ticket(Base):
     comments: Mapped[list[Comment]] = relationship(
         back_populates="ticket", passive_deletes=True, cascade="all, delete"
     )
+
+
+Index("ix_tickets_status_created_at_id", Ticket.status, Ticket.created_at.desc(), Ticket.id.desc())
 
 
 class User(Base):

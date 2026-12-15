@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 from app.models.models import Status, Priority
 
@@ -9,6 +9,21 @@ from app.models.models import Status, Priority
 UserId = Annotated[int, Field(gt=0, le=2**63 - 1)]
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 CommentText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class TicketFilters(BaseModel):
+    status: Status | None = None
+    owner_id: UserId | None = None
+    created_after: AwareDatetime | None = None
+    search: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=2**63 - 1)
+    sort: Literal["created_at", "priority"] = "created_at"
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, value):
+        return value.upper() if isinstance(value, str) else value
 
 
 class NewTicketRequest(BaseModel):
@@ -41,6 +56,26 @@ class TicketDto(BaseModel):
     priority: Priority
 
 
+class PersonSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    display_name: str
+
+
+class TicketListItem(TicketDto):
+    model_config = ConfigDict(from_attributes=True)
+
+    created_at: datetime
+    owner: PersonSummary | None
+
+
+class TicketPage(BaseModel):
+    items: list[TicketListItem]
+    total: int
+    limit: int
+    offset: int
+
 
 class NewUserRequest(BaseModel):
     email: EmailStr = Field(max_length=254)
@@ -68,3 +103,7 @@ class CommentDto(BaseModel):
     author_id: int
     text: str
     created_at: datetime
+
+
+class CommentListItem(CommentDto):
+    author: PersonSummary
