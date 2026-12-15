@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 from datetime import datetime
 from enum import Enum
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SqlEnum
-from sqlalchemy import Identity, String, Text, func, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import ForeignKey, Identity, String, Text, UniqueConstraint, func, text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
@@ -46,3 +48,49 @@ class Ticket(Base):
         DateTime(timezone=True), onupdate=func.clock_timestamp()
     )
     category: Mapped[str] = mapped_column(String(50), server_default=text("'GENERAL'"))
+
+    owner_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_tickets_owner_id", ondelete="SET NULL"),
+        index=True,
+    )
+
+    owner: Mapped[User | None] = relationship(back_populates="tickets")
+    comments: Mapped[list[Comment]] = relationship(
+        back_populates="ticket", passive_deletes=True, cascade="all, delete"
+    )
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("email", name="uq_users_email"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254))
+    display_name: Mapped[str] = mapped_column(String(100))
+
+    tickets: Mapped[list[Ticket]] = relationship(back_populates="owner", passive_deletes=True)
+    comments: Mapped[list[Comment]] = relationship(back_populates="author", passive_deletes="all")
+
+
+class Comment(Base):
+    __tablename__ = "comments"
+    __table_args__ = (
+        CheckConstraint("text ~ '[^[:space:]]'", name="ck_comments_text_not_blank"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("tickets.id", name="fk_comments_ticket_id", ondelete="CASCADE"),
+        index=True,
+    )
+    author_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_comments_author_id", ondelete="RESTRICT"),
+        index=True,
+    )
+    text: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.current_timestamp()
+    )
+
+    ticket: Mapped[Ticket] = relationship(back_populates="comments")
+    author: Mapped[User] = relationship(back_populates="comments")

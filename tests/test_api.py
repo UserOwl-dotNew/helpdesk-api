@@ -11,6 +11,7 @@ from datetime import datetime
 
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.config import APP_NAME, APP_VERSION
@@ -53,6 +54,9 @@ class HelpdeskApiTest(unittest.TestCase):
         cls.addClassCleanup(database.engine.dispose)
         config = Config("alembic.ini")
         command.stamp(config, "0001")
+        command.upgrade(config, "0003")
+        with psycopg.connect(cls.test_dsn) as conn:
+            cls.lab6_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
         command.upgrade(config, "head")
         command.upgrade(config, "head")
         with psycopg.connect(cls.test_dsn) as conn:
@@ -65,7 +69,7 @@ class HelpdeskApiTest(unittest.TestCase):
 
     def setUp(self):
         with psycopg.connect(self.test_dsn) as conn:
-            conn.execute("TRUNCATE TABLE tickets RESTART IDENTITY")
+            conn.execute("TRUNCATE TABLE comments, tickets, users RESTART IDENTITY")
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -91,7 +95,9 @@ class HelpdeskApiTest(unittest.TestCase):
         result = self.create()
         self.assertEqual(result["status"], "NEW")
         self.assertEqual(result["priority"], "NORMAL")
-        self.assertEqual(set(result), {"title", "description", "status", "priority"})
+        self.assertEqual(set(result), {"id", "owner_id", "title", "description", "status", "priority"})
+        self.assertEqual(result["id"], 1)
+        self.assertIsNone(result["owner_id"])
         self.assertEqual(self.client.get("/tickets").json(), [result])
         self.assertEqual(self.client.get("/tickets/1").json(), result)
         self.assertEqual(self.client.get("/tickets/count").json(), {"count": 1})
@@ -116,9 +122,9 @@ class HelpdeskApiTest(unittest.TestCase):
         before = self.create()
         with psycopg.connect(self.test_dsn) as conn:
             timestamp = conn.execute("SELECT created_at FROM tickets WHERE id = 1").fetchone()[0]
-        response = self.client.patch("/tickets/1", json={"status": "RESOLVED"})
+        response = self.client.patch("/tickets/1", json={"status": "IN_PROGRESS"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {**before, "status": "RESOLVED"})
+        self.assertEqual(response.json(), {**before, "status": "IN_PROGRESS"})
         with psycopg.connect(self.test_dsn) as conn:
             created_at, updated_at, category = conn.execute(
                 "SELECT created_at, updated_at, category FROM tickets WHERE id = 1"
@@ -135,7 +141,7 @@ class HelpdeskApiTest(unittest.TestCase):
                 "status": "IN_PROGRESS", "priority": "HIGH"}
         response = self.client.patch("/tickets/1", json=body)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), body)
+        self.assertEqual(response.json(), {**body, "id": 1, "owner_id": None})
 
     def test_missing_ticket(self):
         for method, kwargs in [("GET", {}), ("DELETE", {}),
@@ -171,7 +177,98 @@ class HelpdeskApiTest(unittest.TestCase):
     def test_migration_preserves_existing_ticket(self):
         expected = [(*row, None, "GENERAL") for row in self.legacy_rows]
         self.assertEqual(len(expected), 1)
-        self.assertEqual(self.migrated_rows, expected)
+        self.assertEqual(self.lab6_rows, expected)
+        self.assertEqual(self.migrated_rows, [(*row, None) for row in expected])
+
+    def create_user(self):
+        response = self.client.post("/users", json={
+            "email": "operator@example.com", "display_name": "Support Operator",
+        })
+        self.assertEqual(response.status_code, 201)
+        return response.json()["id"]
+
+    def test_owner_assignment_and_duplicate_email(self):
+        user_id = self.create_user()
+        body = {"title": "VPN", "description": "Connection fails", "owner_id": user_id}
+        response = self.client.post("/tickets", json=body)
+        self.assertEqual(response.status_code, 201)
+        ticket = response.json()
+        self.assertEqual(ticket["owner_id"], user_id)
+        path = f"/tickets/{ticket['id']}"
+        bad = self.client.patch(path, json={"owner_id": 999, "status": "IN_PROGRESS"})
+        self.assertEqual(bad.status_code, 404)
+        self.assertEqual(self.client.get(path).json(), ticket)
+        self.assertEqual(
+            self.client.patch(path, json={"owner_id": None}).json()["owner_id"], None
+        )
+        self.assertEqual(self.client.post("/tickets", json={**body, "owner_id": 999}).status_code, 404)
+        self.assertEqual(self.client.post("/users", json={
+            "email": "operator@example.com", "display_name": "Duplicate",
+        }).status_code, 409)
+
+    def test_status_workflow_and_atomic_patch(self):
+        ticket = self.create()
+        path = f"/tickets/{ticket['id']}"
+        forbidden = self.client.patch(path, json={"status": "CLOSED", "title": "Changed title"})
+        self.assertEqual(forbidden.status_code, 409)
+        self.assertEqual(self.client.get(path).json(), ticket)
+        for status in ("IN_PROGRESS", "RESOLVED", "IN_PROGRESS", "RESOLVED", "CLOSED"):
+            response = self.client.patch(path, json={"status": status})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["status"], status)
+        self.assertEqual(self.client.patch(path, json={"status": "IN_PROGRESS"}).status_code, 409)
+
+    def test_comments_create_list_and_cascade(self):
+        user_id = self.create_user()
+        ticket_id = self.create()["id"]
+        path = f"/tickets/{ticket_id}/comments"
+        self.assertEqual(self.client.get(path).json(), [])
+        comments = []
+        for message in ("  Checking VPN logs  ", "x" * 1000):
+            response = self.client.post(path, json={"author_id": user_id, "text": message})
+            self.assertEqual(response.status_code, 201)
+            comment = response.json()
+            self.assertEqual(comment["ticket_id"], ticket_id)
+            self.assertEqual(comment["author_id"], user_id)
+            self.assertEqual(comment["text"], message.strip())
+            self.assertIsNotNone(datetime.fromisoformat(comment["created_at"]).tzinfo)
+            comments.append(comment)
+        self.assertEqual(self.client.get(path).json(), comments)
+        self.assertEqual(self.client.delete(f"/tickets/{ticket_id}").status_code, 200)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        with psycopg.connect(self.test_dsn) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM comments").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM users").fetchone()[0], 1)
+
+    def test_comments_validate_content_and_foreign_keys(self):
+        user_id = self.create_user()
+        ticket_id = self.create()["id"]
+        path = f"/tickets/{ticket_id}/comments"
+        for message in ("", "  \t\n ", "x" * 1001):
+            with self.subTest(length=len(message)):
+                self.assertEqual(self.client.post(path, json={
+                    "author_id": user_id, "text": message,
+                }).status_code, 422)
+        self.assertEqual(self.client.post(path, json={"author_id": 999, "text": "OK"}).status_code, 404)
+        self.assertEqual(self.client.post("/tickets/999/comments", json={
+            "author_id": user_id, "text": "OK",
+        }).status_code, 404)
+        self.assertEqual(self.client.get(path).json(), [])
+
+    def test_comment_is_rolled_back_if_an_exception_occurs_after_flush(self):
+        user_id = self.create_user()
+        ticket_id = self.create()["id"]
+        path = f"/tickets/{ticket_id}/comments"
+        def fail_after_flush(comment):
+            self.assertIsNotNone(comment.id)
+            raise HTTPException(500, "Simulated error after flush")
+
+        with patch("app.services.ticket_service.CommentDto.model_validate",
+                   side_effect=fail_after_flush):
+            response = self.client.post(path, json={"author_id": user_id, "text": "Rollback check"})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.client.get(path).json(), [])
+
 
 
 if __name__ == "__main__":

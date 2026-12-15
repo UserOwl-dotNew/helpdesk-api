@@ -1,14 +1,19 @@
-# Helpdesk API · лабораторная №6
+# Helpdesk API · лабораторная №7
 
-API обработки заявок технической поддержки. Python 3.11+, FastAPI, Pydantic,
-Uvicorn, PostgreSQL, Psycopg 3, SQLAlchemy 2 и Alembic.
+Учебное API обработки заявок. Лабораторная №7 добавляет пользователей,
+владельцев заявок, комментарии и правила переходов статуса.
 
-Исходный репозиторий — [UserOwl-dotNew/helpdesk-api](https://github.com/UserOwl-dotNew/helpdesk-api), коммит `d7d299e`.
+Основа — [UserOwl-dotNew/helpdesk-api](https://github.com/UserOwl-dotNew/helpdesk-api),
+коммит `bd1bcee`. Требуются Python 3.11+ и PostgreSQL.
 
-## Установка в Windows PowerShell
+## Распаковка и настройка
 
-Распакуйте архив в корень проекта с заменой совпадающих файлов. Откройте в
-этом каталоге PowerShell и остановите ранее запущенный API перед миграцией.
+Распакуйте архив в корень репозитория с заменой совпадающих файлов.
+Остановите старый экземпляр API перед миграцией. Текущий `.env` сохраните.
+Для первой установки создайте `.env` из `.env.example` и впишите реальные
+данные подключения. Переменная `DATABASE_URL` в окружении имеет приоритет.
+
+PowerShell:
 
 ```powershell
 if (-not (Test-Path .venv)) { python -m venv .venv }
@@ -16,93 +21,88 @@ if (-not (Test-Path .venv)) { python -m venv .venv }
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-В `.env` задайте строку подключения к своей PostgreSQL. Если она уже задана,
-используйте её. Переменная окружения `DATABASE_URL` имеет приоритет.
+Bash:
 
-```dotenv
-DATABASE_URL=postgresql://helpdesk_user:YOUR_PASSWORD@localhost:5432/helpdesk_db
+```bash
+test -d .venv || python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
 ```
 
-База должна быть создана заранее. Для миграций подключитесь под владельцем
-таблицы с правами на создание таблиц в используемой схеме.
+Используйте уже созданную PostgreSQL-базу и подключайтесь под ролью
+с правами на изменение таблиц в нужной схеме.
 
 ## Миграция
 
-Убедитесь, что в pgAdmin и в `DATABASE_URL` выбраны одна база и одна схема
-(обычно `public`). Перед изменением существующей базы сделайте резервную копию.
+Если база уже на ревизии `0003`, команда `upgrade head` выполнит только
+`0004`. На пустой базе команда применит все четыре миграции. В `0004`
+для существующих заявок `owner_id` равен `NULL`, остальные поля сохраняются.
 
-```sql
-SELECT current_database(), current_schema(),
-       to_regclass('tickets') AS tickets,
-       to_regclass('alembic_version') AS alembic_version;
-```
+Перед обновлением существующей базы проверьте текущую ревизию
+командой `alembic current` и сохраните резервную копию. Если таблица
+`tickets` есть, а Alembic ещё не ведёт версии этой базы, сначала точно
+сверьте схему с миграциями в `alembic/versions`. Для совпадающей схемы
+ЛР №5 используйте `alembic stamp 0001`. Для совпадающей схемы ЛР №6,
+где уже есть `updated_at` и `category`, используйте `alembic stamp 0003`.
+Затем выполните обновление.
 
-- **База из лабораторной №5.** Если есть `tickets` с шестью исходными полями
-  и Alembic ещё не подключён, сначала сверяйте её схему с
-  `alembic/versions/0001_create_tickets.py`. В pgAdmin запросы для сверки
-  приведены в [CHECK_REQUESTS.md](CHECK_REQUESTS.md). Затем отметьте
-  существующую схему начальной ревизией:
-
-  ```powershell
-  .\.venv\Scripts\python.exe -m alembic stamp 0001
-  ```
-
-- **Пустая база.** Сразу переходите к `upgrade head`. Ревизия `0001`
-  создаст таблицу.
-- **Alembic уже подключён.** Проверьте `python -m alembic current` в
-  окружении проекта. Если ревизия входит в цепочку `0001 → 0002 → 0003`,
-  используйте `upgrade head` с текущей ревизии. Если ревизия другая или
-  схема расходится с описанной, сначала выясните причину расхождения.
+PowerShell:
 
 ```powershell
+.\.venv\Scripts\python.exe -m alembic current
 .\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m alembic current
 .\.venv\Scripts\python.exe -m alembic check
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Ожидаемая ревизия — `0003 (head)`. Swagger UI доступен по адресу
+Bash:
+
+```bash
+.venv/bin/python -m alembic current
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m alembic current
+.venv/bin/python -m alembic check
+.venv/bin/python -m uvicorn app.main:app --reload
+```
+
+Целевая ревизия — `0004 (head)`. Swagger доступен по адресу
 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
-Для предварительной проверки SQL на базе из ЛР №5 выполните
-`python -m alembic upgrade 0001:head --sql` в окружении проекта.
 
-## Маршруты
+## API
 
-| Метод | Путь | Результат |
-|---|---|---|
-| GET | `/` | Название приложения |
-| GET | `/health` | Доступность API |
-| GET | `/health/db` | Доступность PostgreSQL |
-| GET | `/info` | Информация о приложении |
-| GET | `/time` | Локальное и UTC-время сервера |
-| GET | `/system/version` | Версия приложения |
-| POST | `/tickets` | Создание заявки |
-| GET | `/tickets` | Список заявок по ID |
-| GET | `/tickets/count` | Количество заявок |
-| GET | `/tickets/{ticket_id}` | Заявка по ID |
-| PATCH | `/tickets/{ticket_id}` | Частичное обновление |
-| DELETE | `/tickets/{ticket_id}` | Удаление и возврат удалённой заявки |
+| Метод и путь | Назначение |
+|---|---|
+| `POST /users` | Создать пользователя с `email` и `display_name` |
+| `POST /tickets` | Создать заявку. Можно задать `owner_id` |
+| `GET /tickets`, `GET /tickets/count` | Список и общее количество заявок |
+| `GET /tickets/{id}` | Получить заявку |
+| `PATCH /tickets/{id}` | Частично обновить заявку, назначить владельца или изменить статус |
+| `DELETE /tickets/{id}` | Удалить заявку вместе с её комментариями |
+| `POST /tickets/{id}/comments` | Добавить комментарий с `author_id` и `text` |
+| `GET /tickets/{id}/comments` | Список комментариев по ID в порядке добавления |
 
-В ответе по заявке четыре исходных поля — `title`, `description`, `status`,
-`priority`. ID для ручной проверки возьмите из PostgreSQL. Поля
-`updated_at` и `category` проверяются SQL-запросом.
+`owner_id` можно оставить пустым или сбросить через `{"owner_id":null}`.
+В ответы по заявкам добавлены `id` и `owner_id`, поэтому ID для ручной
+проверки сразу доступен после создания. Прежние поля и маршруты
+сохранены. Автор комментария передаётся явно для учебного сценария без
+авторизации. Входной текст комментария очищается от пробелов по краям,
+после чего должен содержать от 1 до 1000 символов.
 
-- [CHECK_REQUESTS.md](CHECK_REQUESTS.md) — проверка схемы и HTTP-запросы.
-- [REPORT_ANSWERS.md](REPORT_ANSWERS.md) — отчёт и контрольные вопросы.
+## Проверка и отчёт
 
-## Тесты
+- [CHECK_REQUESTS.md](CHECK_REQUESTS.md) — команды для PowerShell и Bash,
+  которые создают тестового пользователя, заявку и комментарий.
+- [REPORT_ANSWERS.md](REPORT_ANSWERS.md) — отчёт, ответы на контрольные
+  вопросы и скриншоты выполненных запросов.
+
+Для автотестов установите `requirements-dev.txt`. Чтобы включить
+интеграционные тесты, задайте `TEST_DATABASE_URL` для отдельной PostgreSQL
+базы с правом `CREATE SCHEMA`. Тесты создают и удаляют свою временную схему.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Для интеграционных тестов задайте `TEST_DATABASE_URL` для отдельной тестовой
-базы. Её пользователь должен иметь право CREATE SCHEMA. Тесты создают и
-удаляют свою временную схему.
-
-```powershell
-$env:TEST_DATABASE_URL = "postgresql://test_user:YOUR_PASSWORD@localhost:5432/helpdesk_test_db"
+$env:TEST_DATABASE_URL = 'postgresql://test_user:YOUR_PASSWORD@localhost:5432/helpdesk_test_db'
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 Remove-Item Env:TEST_DATABASE_URL
 ```

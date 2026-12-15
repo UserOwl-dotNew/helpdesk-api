@@ -7,6 +7,7 @@ from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeoutErro
 from app.api.routes.another_routes import database_exception_handler
 from app.core.database import DatabaseConfigurationError
 from app.api.routes.ticket_controller import router as tickets_router
+from app.api.routes.user_controller import router as users_router
 from app.api.routes.system_controller import router as system_router
 from app.core.config import APP_NAME, DEBUG, APP_VERSION
 
@@ -30,6 +31,8 @@ app.include_router(
     prefix="/tickets",
     tags=["tickets"]
 )
+
+app.include_router(users_router, prefix="/users", tags=["users"])
 
 app.include_router(
     system_router,

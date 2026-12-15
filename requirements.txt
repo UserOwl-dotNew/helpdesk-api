@@ -4,3 +4,4 @@ psycopg[binary]>=3.2,<4
 python-dotenv>=1,<2
 SQLAlchemy>=2.0,<2.1
 alembic>=1.13,<2
+email-validator>=2.1,<3

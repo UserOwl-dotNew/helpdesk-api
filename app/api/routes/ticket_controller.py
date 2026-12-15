@@ -3,27 +3,26 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from app.core.database import DbSession
-from app.models.schemas import NewTicketRequest, UpdateTicketRequest
-from app.repositories.ticket_repository import TicketRepository
+from app.models.schemas import CommentDto, NewCommentRequest, NewTicketRequest, TicketDto, UpdateTicketRequest
 from app.services.ticket_service import TicketService
 
 router = APIRouter()
 
 
 def get_ticket_service(session: DbSession) -> TicketService:
-    return TicketService(TicketRepository(session))
+    return TicketService(session)
 
 
 TicketServiceDep = Annotated[TicketService, Depends(get_ticket_service)]
 
 
 @router.post("", status_code=201)
-def create_ticket(ticket: NewTicketRequest, ticket_service: TicketServiceDep):
+def create_ticket(ticket: NewTicketRequest, ticket_service: TicketServiceDep) -> TicketDto:
     return ticket_service.create_ticket(ticket)
 
 
 @router.get("")
-def get_tickets(ticket_service: TicketServiceDep):
+def get_tickets(ticket_service: TicketServiceDep) -> list[TicketDto]:
     return ticket_service.get_tickets()
 
 
@@ -45,3 +44,15 @@ def update_some_fields(new_ticket: UpdateTicketRequest, ticket_id: int, ticket_s
 @router.delete("/{ticket_id}")
 def delete_ticket(ticket_id: int, ticket_service: TicketServiceDep):
     return ticket_service.delete_ticket(ticket_id)
+
+
+@router.post("/{ticket_id}/comments", status_code=201)
+def create_comment(
+    ticket_id: int, comment: NewCommentRequest, ticket_service: TicketServiceDep
+) -> CommentDto:
+    return ticket_service.create_comment(ticket_id, comment)
+
+
+@router.get("/{ticket_id}/comments")
+def get_comments(ticket_id: int, ticket_service: TicketServiceDep) -> list[CommentDto]:
+    return ticket_service.get_comments(ticket_id)
