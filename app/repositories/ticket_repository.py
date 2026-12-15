@@ -1,31 +1,118 @@
+from app.core.database import get_connection
 from app.models.models import Ticket
 
 
 class TicketRepository:
-    def __init__(self):
-        self.tickets: dict[int, Ticket] = {}
-        self._next_id = 1
-
     def create_ticket(self, ticket: Ticket) -> Ticket:
-        ticket.id = self._next_id
-        self._next_id += 1
-        self.tickets[ticket.id] = ticket
-        return ticket
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO tickets (
+                        title,
+                        description,
+                        status,
+                        priority
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING *
+                    """,
+                    (
+                        ticket.title,
+                        ticket.description,
+                        ticket.status.value,
+                        ticket.priority.value
+                    )
+                )
+
+                row = cursor.fetchone()
+
+                return Ticket.model_validate(row)
 
     def get_ticket_by_id(self, ticket_id: int) -> Ticket | None:
-        return self.tickets.get(ticket_id)
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM tickets WHERE id = %s",
+                    (ticket_id,)
+                )
+
+                row = cursor.fetchone()
+
+                if row is None:
+                    return None
+
+                return Ticket.model_validate(row)
 
     def get_tickets_count(self) -> int:
-        return len(self.tickets)
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) AS count FROM tickets"
+                )
+
+                row = cursor.fetchone()
+
+                return row["count"]
 
     def get_tickets(self) -> list[Ticket]:
-        return list(self.tickets.values())
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM tickets ORDER BY id"
+                )
 
-    def update_ticket(self, new_ticket: Ticket) -> Ticket:
-        if new_ticket.id is None or new_ticket.id not in self.tickets:
-            raise KeyError(new_ticket.id)
-        self.tickets[new_ticket.id] = new_ticket
-        return new_ticket
+                rows = cursor.fetchall()
 
-    def delete_ticket(self, ticket_id: int) -> Ticket:
-        return self.tickets.pop(ticket_id)
+                return [
+                    Ticket.model_validate(row)
+                    for row in rows
+                ]
+
+    def update_ticket(self, new_ticket: Ticket) -> Ticket | None:
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE tickets
+                    SET title = %s,
+                        description = %s,
+                        status = %s,
+                        priority = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        new_ticket.title,
+                        new_ticket.description,
+                        new_ticket.status.value,
+                        new_ticket.priority.value,
+                        new_ticket.id
+                    )
+                )
+
+                row = cursor.fetchone()
+
+                if row is None:
+                    return None
+
+                return Ticket.model_validate(row)
+
+    def delete_ticket(self, ticket_id: int) -> Ticket | None:
+        with get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    DELETE FROM tickets
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (ticket_id,)
+                )
+
+                row = cursor.fetchone()
+
+                if row is None:
+                    return None
+
+                return Ticket.model_validate(row)

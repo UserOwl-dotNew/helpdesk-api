@@ -8,7 +8,7 @@ ticket_service = TicketService()
 
 
 @router.post("", status_code=201)
-async def create_ticket(ticket: NewTicketRequest):
+def create_ticket(ticket: NewTicketRequest):
     return ticket_service.create_ticket(ticket)
 
 

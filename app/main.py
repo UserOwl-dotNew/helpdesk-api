@@ -1,8 +1,11 @@
 import logging
 
+import psycopg
 import uvicorn
 from fastapi import FastAPI
 
+from app.api.routes.another_routes import database_exception_handler
+from app.core.database import DatabaseConfigurationError
 from app.api.routes.ticket_controller import router as tickets_router
 from app.api.routes.system_controller import router as system_router
 from app.core.config import APP_NAME, DEBUG, APP_VERSION
@@ -17,6 +20,9 @@ app = FastAPI(
     debug=DEBUG,
     version=APP_VERSION
 )
+
+app.add_exception_handler(psycopg.OperationalError, database_exception_handler)
+app.add_exception_handler(DatabaseConfigurationError, database_exception_handler)
 
 app.include_router(
     tickets_router,

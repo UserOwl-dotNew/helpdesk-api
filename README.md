@@ -7,6 +7,7 @@
 - Python 3.11+
 - FastAPI, Pydantic, Uvicorn
 - python-dotenv
+- PostgreSQL, Psycopg 3
 
 ## Запуск (Windows PowerShell)
 
@@ -16,7 +17,8 @@
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Заполните DATABASE_URL в .env перед запуском.
 python -m uvicorn app.main:app --reload
 ```
 
@@ -31,6 +33,7 @@ Swagger UI: http://127.0.0.1:8000/docs
 |---|---|---|
 | GET | / | Название приложения |
 | GET | /health | Проверка работоспособности |
+| GET | /health/db | Проверка доступности PostgreSQL |
 | GET | /info | Информация о приложении |
 | GET | /time | Локальное и UTC-время сервера |
 | GET | /system/version | Версия приложения |
@@ -43,7 +46,19 @@ Swagger UI: http://127.0.0.1:8000/docs
 
 PATCH принимает только изменяемые поля, например `{"status":"RESOLVED"}`.
 Передача явного `null` для полей заявки не допускается. Несуществующая заявка возвращает 404.
-Данные хранятся в оперативной памяти и сбрасываются после перезапуска.
+Данные хранятся в PostgreSQL и сохраняются после перезапуска API.
+
+## PostgreSQL
+
+Для запуска нужна существующая база `helpdesk_db` с таблицей `public.tickets` и правами SELECT, INSERT, UPDATE, DELETE для пользователя приложения. Столбцы: `id` (BIGINT IDENTITY), `title`, `description`, `status`, `priority`, `created_at` (TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP). Для новой базы используйте SQL из лабораторной №5.
+
+Укажите в `.env` свою строку подключения, например:
+
+```dotenv
+DATABASE_URL=postgresql://helpdesk_user:YOUR_PASSWORD@localhost:5432/helpdesk_db
+```
+
+Не публикуйте `.env`. При недоступности БД маршруты, использующие PostgreSQL, возвращают 503 без раскрытия строки подключения. `/health` остаётся доступным.
 
 ## Тесты
 
@@ -51,3 +66,13 @@ PATCH принимает только изменяемые поля, напри�
 python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
+
+По умолчанию запускаются регрессионные тесты с mock-объектами; реальные интеграционные тесты пропускаются. Для них используйте отдельную тестовую базу и роль с правом CREATE SCHEMA. Например, после создания `helpdesk_test_db` укажите в PowerShell:
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://test_user:YOUR_PASSWORD@localhost:5432/helpdesk_test_db"
+python -m unittest discover -s tests -v
+Remove-Item Env:TEST_DATABASE_URL
+```
+
+Тесты создают отдельную случайно именованную схему, очищают только её таблицу между сценариями и удаляют эту схему при завершении. Не указывайте рабочую базу.

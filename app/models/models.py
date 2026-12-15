@@ -24,6 +24,6 @@ class Ticket(BaseModel):
     description: str = Field(min_length=1)
     status: Status = Status.NEW
     priority: Priority = Priority.NORMAL
-    created_at: float = Field(
-        default_factory=lambda: datetime.now(timezone.utc).timestamp()
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
     )

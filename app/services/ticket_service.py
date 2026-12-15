@@ -37,16 +37,39 @@ class TicketService:
     def get_tickets(self) -> list[TicketDto]:
         return [to_ticket_dto(ticket) for ticket in self.ticket_repo.get_tickets()]
 
-    def update_ticket(self, new_ticket: UpdateTicketRequest, ticket_id: int) -> TicketDto:
+    def update_ticket(
+            self,
+            new_ticket: UpdateTicketRequest,
+            ticket_id: int
+    ) -> TicketDto:
+
         ticket = self.get_ticket_or_404(ticket_id)
+
         updates = new_ticket.model_dump(exclude_unset=True)
         updated_ticket = ticket.model_copy(update=updates)
+
         entity = self.ticket_repo.update_ticket(updated_ticket)
+
+        if entity is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Ticket not found with id={ticket_id}"
+            )
+
         logger.info("Ticket updated: id=%s", ticket_id)
+
         return to_ticket_dto(entity)
 
     def delete_ticket(self, ticket_id: int) -> TicketDto:
-        self.get_ticket_or_404(ticket_id)
+
         entity = self.ticket_repo.delete_ticket(ticket_id)
+
+        if entity is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Ticket not found with id={ticket_id}"
+            )
+
         logger.info("Ticket deleted: id=%s", ticket_id)
+
         return to_ticket_dto(entity)
