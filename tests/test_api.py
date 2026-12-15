@@ -7,7 +7,10 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from secrets import token_urlsafe
+
+import jwt
 
 from alembic import command
 from alembic.config import Config
@@ -18,7 +21,7 @@ from sqlalchemy import event, select
 from app.models.models import Comment
 
 from app.core.config import APP_NAME, APP_VERSION
-from app.core import database
+from app.core import database, security
 from app.main import app
 
 
@@ -60,10 +63,18 @@ class HelpdeskApiTest(unittest.TestCase):
         command.upgrade(config, "0003")
         with psycopg.connect(cls.test_dsn) as conn:
             cls.lab6_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
+        command.upgrade(config, "0005")
+        with psycopg.connect(cls.test_dsn) as conn:
+            conn.execute("""
+                INSERT INTO users (email, display_name) VALUES ('legacy@example.com', 'Legacy User')
+            """)
         command.upgrade(config, "head")
         command.upgrade(config, "head")
         with psycopg.connect(cls.test_dsn) as conn:
             cls.migrated_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
+            cls.legacy_account = conn.execute(
+                "SELECT email, password_hash, is_active FROM users"
+            ).fetchone()
 
     @staticmethod
     def drop_test_schema(dsn, schema):
@@ -186,6 +197,7 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(len(expected), 1)
         self.assertEqual(self.lab6_rows, expected)
         self.assertEqual(self.migrated_rows, [(*row, None) for row in expected])
+        self.assertEqual(self.legacy_account, ("legacy@example.com", None, True))
 
     def create_user(self):
         response = self.client.post("/users", json={
@@ -358,6 +370,102 @@ class HelpdeskApiTest(unittest.TestCase):
             self.assertEqual(len(statements), 1)
         finally:
             event.remove(database.engine, "before_cursor_execute", count_select)
+
+    def auth_account(self):
+        credentials = {"email": "student@example.com", "password": token_urlsafe(24)}
+        response = self.client.post("/auth/register", json=credentials)
+        self.assertEqual(response.status_code, 201)
+        return credentials, response.json()
+
+    def test_registration_login_and_profile(self):
+        credentials, account = self.auth_account()
+        self.assertEqual(set(account), {"id", "email", "display_name", "is_active"})
+        self.assertEqual(account["display_name"], "student")
+        self.assertTrue(account["is_active"])
+        with psycopg.connect(self.test_dsn) as conn:
+            stored_hash = conn.execute("SELECT password_hash FROM users").fetchone()[0]
+        self.assertTrue(stored_hash.startswith("$argon2id$"))
+        self.assertNotIn(credentials["password"], stored_hash)
+        self.assertTrue(security.verify_password(credentials["password"], stored_hash))
+
+        duplicate = self.client.post("/auth/register", json=credentials)
+        self.assertEqual(duplicate.status_code, 409)
+        key = token_urlsafe(48)
+        with patch.object(security, "SECRET_KEY", key):
+            login = self.client.post("/auth/login", json=credentials)
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(login.headers["cache-control"], "no-store")
+            self.assertEqual(set(login.json()), {"access_token", "token_type", "expires_in"})
+            claims = jwt.decode(login.json()["access_token"], key, algorithms=["HS256"],
+                                audience=security.AUDIENCE, issuer=security.ISSUER)
+            self.assertEqual(claims["exp"] - claims["iat"], 900)
+            self.assertEqual(claims["sub"], str(account["id"]))
+            me = self.client.get("/users/me", headers={
+                "Authorization": "Bearer " + login.json()["access_token"]
+            })
+            self.assertEqual(me.status_code, 200)
+            self.assertEqual(me.json(), account)
+
+    def test_wrong_password_legacy_and_invalid_credentials(self):
+        credentials, _ = self.auth_account()
+        self.create_user()
+        wrong = self.client.post("/auth/login", json={**credentials, "password": "wrong"})
+        missing = self.client.post("/auth/login", json={**credentials, "email": "missing@example.com"})
+        legacy = self.client.post("/auth/login", json={**credentials, "email": "operator@example.com"})
+        for response in (wrong, missing, legacy):
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json(), {"detail": "Invalid email or password"})
+        invalid = self.client.post("/auth/register", json={**credentials, "password": "Q9short"})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("Q9short", invalid.text)
+        malformed = self.client.post("/auth/login", content='{"password":"proof-redact",')
+        self.assertEqual(malformed.status_code, 422)
+        self.assertNotIn("proof-redact", malformed.text)
+
+    def test_missing_damaged_expired_and_unknown_user_tokens(self):
+        _, account = self.auth_account()
+        key = token_urlsafe(48)
+        with patch.object(security, "SECRET_KEY", key):
+            current = security.issue_access_token(account["id"])
+            pieces = current.split(".")
+            pieces[2] = ("A" if pieces[2][0] != "A" else "B") + pieces[2][1:]
+            damaged = ".".join(pieces)
+            now = datetime.now(timezone.utc)
+            expired = jwt.encode({
+                "sub": str(account["id"]), "iat": now - timedelta(minutes=16),
+                "exp": now - timedelta(minutes=1),
+                "iss": security.ISSUER, "aud": security.AUDIENCE,
+            }, key, algorithm="HS256")
+            wrong_audience = jwt.encode({
+                "sub": str(account["id"]), "iat": now, "exp": now + timedelta(minutes=1),
+                "iss": security.ISSUER, "aud": "other-app",
+            }, key, algorithm="HS256")
+            for token in (None, "invalid", damaged, expired, wrong_audience,
+                          security.issue_access_token(999)):
+                with self.subTest(token_present=token is not None):
+                    headers = {"Authorization": f"Bearer {token}"} if token else {}
+                    response = self.client.get("/users/me", headers=headers)
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.headers["www-authenticate"], "Bearer")
+
+    def test_inactive_account_cannot_log_in_or_use_old_token(self):
+        credentials, account = self.auth_account()
+        with patch.object(security, "SECRET_KEY", token_urlsafe(48)):
+            token = security.issue_access_token(account["id"])
+            with psycopg.connect(self.test_dsn) as conn:
+                conn.execute("UPDATE users SET is_active = FALSE WHERE id = %s", (account["id"],))
+            login = self.client.post("/auth/login", json=credentials)
+            self.assertEqual(login.status_code, 403)
+            self.assertNotIn("access_token", login.json())
+            me = self.client.get("/users/me", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(me.status_code, 401)
+
+    def test_missing_secret_during_login(self):
+        credentials, _ = self.auth_account()
+        with patch.object(security, "SECRET_KEY", None):
+            result = self.client.post("/auth/login", json=credentials)
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(result.json(), {"detail": "Authentication is not configured"})
 
 
 if __name__ == "__main__":

@@ -1,3 +1,65 @@
+# Helpdesk API · лабораторная №9
+
+Регистрация, вход по паролю и профиль пользователя по Bearer JWT.
+Архив включает изменения лабораторной №8, поскольку исходный коммит
+репозитория — `cf85e3b` (ЛР №7).
+
+## Запуск лабораторной №9 в PowerShell
+
+Распакуй архив в корень проекта с заменой совпадающих файлов. Запусти
+PostgreSQL и используй свою строку `DATABASE_URL` из `.env` или окружения.
+
+```powershell
+if (-not (Test-Path .venv)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:SECRET_KEY = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+Команда создаёт ключ в текущем PowerShell. Чтобы сохранить ключ между
+запусками, задай `SECRET_KEY` в локальном `.env`. Новый ключ делает
+ранее выданные токены недействительными. В архиве значение ключа пустое.
+
+На базе ЛР №8 миграция добавляет `users.password_hash` и
+`users.is_active`, целевая ревизия — `0006 (head)`. Старые пользователи
+сохраняются с `password_hash = NULL` и `is_active = true`.
+Старый `POST /users` создаёт учебные записи без пароля. Для входа
+создай новую учётную запись через `POST /auth/register` с другим email.
+Остальные маршруты прошлых лабораторных доступны по прежнему контракту.
+
+## Ручная проверка
+
+Вставь весь [lab9-curl-requests.txt](lab9-curl-requests.txt) в отдельное
+окно PowerShell. Каждый запуск регистрирует новый тестовый email.
+Токен сохраняется в переменной, поэтому вручную копировать его не нужно.
+
+| Сценарий | Результат |
+|---|---|
+| `POST /auth/register` с email и паролем от 12 до 128 символов | `201`, профиль с `id`, `email`, `display_name`, `is_active` |
+| Повторная регистрация | `409` |
+| `POST /auth/login` с верным паролем | `200`, access token на 900 секунд |
+| Неверный пароль | `401` |
+| `GET /users/me` с действующим токеном | `200` |
+| `GET /users/me` без токена, с повреждённым или истёкшим токеном | `401` |
+| Вход с верным паролем при `is_active=false` | `403` |
+| Ранее выданный токен после блокировки пользователя | `401` |
+| Невалидное тело регистрации или входа | `422` |
+
+Для проверки блокировки в тестовой БД выполни в PostgreSQL следующий
+запрос, подставив email своего тестового аккаунта:
+
+```sql
+UPDATE users SET is_active = FALSE WHERE email = 'email-тестового-аккаунта';
+```
+
+Повтори запрос входа и запрос профиля с токеном из PowerShell.
+Просроченный токен также проверяется автоматическим тестом, поэтому
+ждать 15 минут для проверки не требуется.
+Отчёт и скриншоты находятся в [REPORT_LAB9.md](REPORT_LAB9.md).
+
+---
+
 # Helpdesk API · лабораторная №8
 
 Основа — [UserOwl-dotNew/helpdesk-api](https://github.com/UserOwl-dotNew/helpdesk-api),

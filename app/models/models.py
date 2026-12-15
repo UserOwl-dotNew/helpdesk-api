@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SqlEnum
-from sqlalchemy import ForeignKey, Identity, Index, String, Text, UniqueConstraint, func, text
+from sqlalchemy import ForeignKey, Identity, Index, String, Text, UniqueConstraint, func, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -70,6 +70,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     email: Mapped[str] = mapped_column(String(254))
     display_name: Mapped[str] = mapped_column(String(100))
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(server_default=true())
 
     tickets: Mapped[list[Ticket]] = relationship(back_populates="owner", passive_deletes=True)
     comments: Mapped[list[Comment]] = relationship(back_populates="author", passive_deletes="all")

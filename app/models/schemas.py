@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator
 
 from app.models.models import Status, Priority
 
@@ -107,3 +107,25 @@ class CommentDto(BaseModel):
 
 class CommentListItem(CommentDto):
     author: PersonSummary
+
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr = Field(max_length=254)
+    password: SecretStr = Field(min_length=12, max_length=128)
+    display_name: DisplayName | None = None
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr = Field(max_length=254)
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class AccountDto(UserDto):
+    is_active: bool
+
+
+class AccessTokenDto(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int

@@ -2,8 +2,9 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import DbSession
+from app.core.security import CurrentUser
 from app.models.models import User
-from app.models.schemas import NewUserRequest, UserDto
+from app.models.schemas import AccountDto, NewUserRequest, UserDto
 
 router = APIRouter()
 
@@ -20,3 +21,8 @@ def create_user(request: NewUserRequest, session: DbSession) -> UserDto:
         if error.orig.diag.constraint_name == "uq_users_email":
             raise HTTPException(409, "A user with this email already exists") from error
         raise
+
+
+@router.get("/me")
+def get_me(user: CurrentUser) -> AccountDto:
+    return AccountDto.model_validate(user)
