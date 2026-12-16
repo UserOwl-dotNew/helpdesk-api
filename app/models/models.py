@@ -63,15 +63,28 @@ class Ticket(Base):
 Index("ix_tickets_status_created_at_id", Ticket.status, Ticket.created_at.desc(), Ticket.id.desc())
 
 
+class Role(str, Enum):
+    USER = "user"
+    ADMIN = "admin"
+
+
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("email", name="uq_users_email"),)
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     email: Mapped[str] = mapped_column(String(254))
     display_name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(server_default=true())
+    role: Mapped[Role] = mapped_column(
+        SqlEnum(Role, values_callable=lambda roles: [role.value for role in roles],
+                native_enum=False, length=5),
+        server_default=text("'user'"),
+    )
 
     tickets: Mapped[list[Ticket]] = relationship(back_populates="owner", passive_deletes=True)
     comments: Mapped[list[Comment]] = relationship(back_populates="author", passive_deletes="all")

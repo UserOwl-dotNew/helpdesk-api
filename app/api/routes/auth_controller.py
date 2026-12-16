@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -8,7 +8,7 @@ from app.core.security import issue_access_token, verify_password
 from app.models.models import User
 from app.models.schemas import AccessTokenDto, AccountDto, LoginRequest, RegisterRequest
 
-router = APIRouter()
+router = APIRouter(prefix="/auth")
 
 
 @router.post("/register", status_code=201)
@@ -30,7 +30,7 @@ def register(request: RegisterRequest, session: DbSession) -> AccountDto:
 
 
 @router.post("/login")
-def login(request: LoginRequest, session: DbSession, response: Response) -> AccessTokenDto:
+def login(request: LoginRequest, session: DbSession, response: Response, http_request: Request) -> AccessTokenDto:
     user = session.scalar(select(User).where(User.email == request.email))
     password_hash = user.password_hash if user is not None else None
     valid_password = verify_password(request.password.get_secret_value(), password_hash)
@@ -39,6 +39,7 @@ def login(request: LoginRequest, session: DbSession, response: Response) -> Acce
     if not user.is_active:
         raise HTTPException(403, "User is inactive")
     response.headers["Cache-Control"] = "no-store"
+    http_request.state.user_id = user.id
     return AccessTokenDto(
         access_token=issue_access_token(user.id),
         expires_in=ACCESS_TOKEN_TTL,

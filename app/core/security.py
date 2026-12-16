@@ -5,12 +5,12 @@ from typing import Annotated
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import SECRET_KEY
 from app.core.database import DbSession
-from app.models.models import User
+from app.models.models import Role, User
 
 ACCESS_TOKEN_TTL = 900
 ISSUER = "helpdesk-api"
@@ -57,6 +57,7 @@ def issue_access_token(user_id: int) -> str:
 
 
 def get_current_user(
+    request: Request,
     session: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
@@ -75,10 +76,24 @@ def get_current_user(
     except (jwt.InvalidTokenError, TypeError, ValueError):
         raise authentication_error() from None
 
-    user = session.get(User, user_id)
-    if user is None or user.password_hash is None or not user.is_active:
-        raise authentication_error()
-    return user
+    with session.begin():
+        user = session.get(User, user_id)
+        if user is None or user.password_hash is None or not user.is_active:
+            raise authentication_error()
+        request.state.user_id = user.id
+        return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+
+def require_ticket_actor(user: CurrentUser) -> User:
+    if user.role not in {Role.USER, Role.ADMIN}:
+        raise HTTPException(403, "Access denied")
+    return user
+
+
+TicketActor = Annotated[User, Depends(require_ticket_actor)]
+
+

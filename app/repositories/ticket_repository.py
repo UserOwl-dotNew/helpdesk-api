@@ -12,11 +12,18 @@ class TicketRepository:
     def get_ticket_by_id(self, ticket_id: int, *, for_update: bool = False) -> Ticket | None:
         return self.session.get(Ticket, ticket_id, with_for_update=for_update or None)
 
-    def get_tickets_count(self) -> int:
-        return self.session.execute(select(func.count()).select_from(Ticket)).scalar_one()
+    def get_tickets_count(self, *, visible_owner_id: int | None) -> int:
+        statement = select(func.count()).select_from(Ticket)
+        if visible_owner_id is not None:
+            statement = statement.where(Ticket.owner_id == visible_owner_id)
+        return self.session.execute(statement).scalar_one()
 
-    def get_tickets(self, filters: TicketFilters) -> tuple[list[Ticket], int]:
+    def get_tickets(
+        self, filters: TicketFilters, *, visible_owner_id: int | None
+    ) -> tuple[list[Ticket], int]:
         conditions = []
+        if visible_owner_id is not None:
+            conditions.append(Ticket.owner_id == visible_owner_id)
         if filters.status is not None:
             conditions.append(Ticket.status == filters.status)
         if filters.owner_id is not None:

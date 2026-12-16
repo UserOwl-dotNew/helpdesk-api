@@ -31,7 +31,7 @@ def main():
                     if inspect(conn).has_table("alembic_version"):
                         revisions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
                         if revisions:
-                            if len(revisions) != 1 or revisions[0] not in {"0001", "0002", "0003", "0004", "0005", "0006"}:
+                            if len(revisions) != 1 or revisions[0] not in {"0001", "0002", "0003", "0004", "0005", "0006", "0007"}:
                                 raise RuntimeError("Unexpected Alembic revision; refusing to alter the database.")
                             print("Baseline already registered:", revisions[0])
                             return

@@ -21,8 +21,8 @@ class DatabaseRegressionTest(unittest.TestCase):
         self.assertEqual(self.client.get("/health").status_code, 200)
         for method, path, kwargs in [
             ("GET", "/health/db", {}),
-            ("GET", "/tickets", {}),
-            ("POST", "/tickets", {"json": {"title": "Server error", "description": "Server unavailable"}}),
+            ("POST", "/auth/login", {"json": {"email": "a@example.com", "password": "demo"}}),
+            ("POST", "/auth/register", {"json": {"email": "a@example.com", "password": "demo-test-password"}}),
         ]:
             response = self.client.request(method, path, **kwargs)
             self.assertEqual(response.status_code, 503)

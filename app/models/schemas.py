@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator
 
-from app.models.models import Status, Priority
+from app.models.models import Status, Priority, Role
 
 
 UserId = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -91,7 +91,7 @@ class UserDto(BaseModel):
 
 
 class NewCommentRequest(BaseModel):
-    author_id: UserId
+    author_id: UserId | None = None
     text: CommentText
 
 
@@ -123,6 +123,7 @@ class LoginRequest(BaseModel):
 
 class AccountDto(UserDto):
     is_active: bool
+    role: Role
 
 
 class AccessTokenDto(BaseModel):

@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import uuid
@@ -21,7 +22,7 @@ from sqlalchemy import event, select
 from app.models.models import Comment
 
 from app.core.config import APP_NAME, APP_VERSION
-from app.core import database, security
+from app.core import database, event_logging, security
 from app.main import app
 
 
@@ -73,7 +74,7 @@ class HelpdeskApiTest(unittest.TestCase):
         with psycopg.connect(cls.test_dsn) as conn:
             cls.migrated_rows = conn.execute("SELECT * FROM tickets ORDER BY id").fetchall()
             cls.legacy_account = conn.execute(
-                "SELECT email, password_hash, is_active FROM users"
+                "SELECT email, password_hash, is_active, role FROM users"
             ).fetchone()
 
     @staticmethod
@@ -84,8 +85,21 @@ class HelpdeskApiTest(unittest.TestCase):
     def setUp(self):
         with psycopg.connect(self.test_dsn) as conn:
             conn.execute("TRUNCATE TABLE comments, tickets, users RESTART IDENTITY")
-        self.client = TestClient(app)
+            # Leave IDs starting at 1 for the fixtures that assert their values.
+            self.admin_id = conn.execute("""
+                INSERT INTO users (id, email, display_name, password_hash, role)
+                OVERRIDING SYSTEM VALUE VALUES (1000, 'admin@example.com', 'Test Admin', 'fixture', 'admin')
+                RETURNING id
+            """).fetchone()[0]
+        self.enterContext(patch.object(security, "SECRET_KEY", token_urlsafe(48)))
+        if self._testMethodName != "test_logging":
+            self.enterContext(patch("app.api.routes.ticket_controller.write_ticket_created"))
+        self.client = TestClient(app, headers=self.bearer_headers(self.admin_id))
         self.addCleanup(self.client.close)
+
+    @staticmethod
+    def bearer_headers(user_id):
+        return {"Authorization": f"Bearer {security.issue_access_token(user_id)}"}
 
     def create(self, title="Server error"):
         response = self.client.post("/tickets", json={
@@ -111,11 +125,11 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(result["priority"], "NORMAL")
         self.assertEqual(set(result), {"id", "owner_id", "title", "description", "status", "priority"})
         self.assertEqual(result["id"], 1)
-        self.assertIsNone(result["owner_id"])
+        self.assertEqual(result["owner_id"], self.admin_id)
         page = self.client.get("/tickets").json()
         item, = page["items"]
         self.assertEqual({key: item[key] for key in result}, result)
-        self.assertIsNone(item["owner"])
+        self.assertEqual(item["owner"]["id"], self.admin_id)
         self.assertEqual(page["total"], 1)
         self.assertEqual(self.client.get("/tickets/1").json(), result)
         self.assertEqual(self.client.get("/tickets/count").json(), {"count": 1})
@@ -159,7 +173,7 @@ class HelpdeskApiTest(unittest.TestCase):
                 "status": "IN_PROGRESS", "priority": "HIGH"}
         response = self.client.patch("/tickets/1", json=body)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {**body, "id": 1, "owner_id": None})
+        self.assertEqual(response.json(), {**body, "id": 1, "owner_id": self.admin_id})
 
     def test_missing_ticket(self):
         for method, kwargs in [("GET", {}), ("DELETE", {}),
@@ -183,21 +197,29 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(self.client.get("/unknown").status_code, 404)
 
     def test_logging(self):
-        with self.assertLogs("app.services.ticket_service", level=logging.INFO) as logs:
-            self.create("Sensitive ticket title")
-            self.client.delete("/tickets/1")
-        output = " ".join(logs.output)
-        self.assertIn("Ticket created: id=1", output)
-        self.assertIn("Ticket deleted: id=1", output)
-        self.assertNotIn("Sensitive ticket title", output)
-        self.assertNotIn("The server is not responding", output)
+        token = security.issue_access_token(self.admin_id)
+        with self.assertLogs("helpdesk.access", level=logging.INFO) as access:
+            with self.assertLogs("helpdesk.ticket_events", level=logging.INFO) as audit:
+                self.create("Sensitive ticket title")
+                self.client.get("/tickets/1?secret=hidden-secret",
+                                headers={"Authorization": f"Bearer {token}"})
+                self.client.post("/auth/login", json={"email": "invalid", "password": "unlogged-password"})
+                self.client.delete("/tickets/1")
+        for value in (token, "hidden-secret", "Sensitive ticket title", "unlogged-password"):
+            self.assertNotIn(value, " ".join(access.output + audit.output))
+        access_record = json.loads(access.records[1].getMessage())
+        self.assertEqual((access_record["route"], access_record["status"], access_record["user_id"]),
+                         ("/tickets/{ticket_id}", 200, self.admin_id))
+        event = json.loads(audit.records[0].getMessage())
+        self.assertEqual(set(event), {"time", "event", "ticket_id"})
+        self.assertEqual((event["event"], event["ticket_id"]), ("ticket_created", 1))
 
     def test_migration_preserves_existing_ticket(self):
         expected = [(*row, None, "GENERAL") for row in self.legacy_rows]
         self.assertEqual(len(expected), 1)
         self.assertEqual(self.lab6_rows, expected)
         self.assertEqual(self.migrated_rows, [(*row, None) for row in expected])
-        self.assertEqual(self.legacy_account, ("legacy@example.com", None, True))
+        self.assertEqual(self.legacy_account, ("legacy@example.com", None, True, "user"))
 
     def create_user(self):
         response = self.client.post("/users", json={
@@ -212,7 +234,7 @@ class HelpdeskApiTest(unittest.TestCase):
         response = self.client.post("/tickets", json=body)
         self.assertEqual(response.status_code, 201)
         ticket = response.json()
-        self.assertEqual(ticket["owner_id"], user_id)
+        self.assertEqual(ticket["owner_id"], self.admin_id)
         path = f"/tickets/{ticket['id']}"
         bad = self.client.patch(path, json={"owner_id": 999, "status": "IN_PROGRESS"})
         self.assertEqual(bad.status_code, 404)
@@ -220,7 +242,7 @@ class HelpdeskApiTest(unittest.TestCase):
         self.assertEqual(
             self.client.patch(path, json={"owner_id": None}).json()["owner_id"], None
         )
-        self.assertEqual(self.client.post("/tickets", json={**body, "owner_id": 999}).status_code, 404)
+        self.assertEqual(self.client.post("/tickets", json={**body, "owner_id": 999}).json()["owner_id"], self.admin_id)
         self.assertEqual(self.client.post("/users", json={
             "email": "operator@example.com", "display_name": "Duplicate",
         }).status_code, 409)
@@ -248,19 +270,19 @@ class HelpdeskApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 201)
             comment = response.json()
             self.assertEqual(comment["ticket_id"], ticket_id)
-            self.assertEqual(comment["author_id"], user_id)
+            self.assertEqual(comment["author_id"], self.admin_id)
             self.assertEqual(comment["text"], message.strip())
             self.assertIsNotNone(datetime.fromisoformat(comment["created_at"]).tzinfo)
             comments.append(comment)
         self.assertEqual(self.client.get(path).json(), [
-            {**comment, "author": {"id": user_id, "display_name": "Support Operator"}}
+            {**comment, "author": {"id": self.admin_id, "display_name": "Test Admin"}}
             for comment in comments
         ])
         self.assertEqual(self.client.delete(f"/tickets/{ticket_id}").status_code, 200)
         self.assertEqual(self.client.get(path).status_code, 404)
         with psycopg.connect(self.test_dsn) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM comments").fetchone()[0], 0)
-            self.assertEqual(conn.execute("SELECT count(*) FROM users").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM users").fetchone()[0], 2)
 
     def test_comments_validate_content_and_foreign_keys(self):
         user_id = self.create_user()
@@ -271,11 +293,11 @@ class HelpdeskApiTest(unittest.TestCase):
                 self.assertEqual(self.client.post(path, json={
                     "author_id": user_id, "text": message,
                 }).status_code, 422)
-        self.assertEqual(self.client.post(path, json={"author_id": 999, "text": "OK"}).status_code, 404)
+        self.assertEqual(self.client.post(path, json={"author_id": 999, "text": "OK"}).json()["author_id"], self.admin_id)
         self.assertEqual(self.client.post("/tickets/999/comments", json={
             "author_id": user_id, "text": "OK",
         }).status_code, 404)
-        self.assertEqual(self.client.get(path).json(), [])
+        self.assertEqual(len(self.client.get(path).json()), 1)
 
     def test_comment_is_rolled_back_if_an_exception_occurs_after_flush(self):
         user_id = self.create_user()
@@ -345,7 +367,7 @@ class HelpdeskApiTest(unittest.TestCase):
             """)
             conn.execute("""
                 INSERT INTO comments (ticket_id, author_id, text)
-                SELECT %s, id, 'Lab comment' FROM users
+                SELECT %s, id, 'Lab comment' FROM users WHERE id <> 1000
             """, (ticket_id,))
 
         statements = []
@@ -367,7 +389,7 @@ class HelpdeskApiTest(unittest.TestCase):
             response = self.client.get(f"/tickets/{ticket_id}/comments")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(len({comment["author"]["id"] for comment in response.json()}), 3)
-            self.assertEqual(len(statements), 1)
+            self.assertEqual(len(statements), 2)  # Account lookup plus comments/author JOIN.
         finally:
             event.remove(database.engine, "before_cursor_execute", count_select)
 
@@ -379,11 +401,11 @@ class HelpdeskApiTest(unittest.TestCase):
 
     def test_registration_login_and_profile(self):
         credentials, account = self.auth_account()
-        self.assertEqual(set(account), {"id", "email", "display_name", "is_active"})
+        self.assertEqual(set(account), {"id", "email", "display_name", "is_active", "role"})
         self.assertEqual(account["display_name"], "student")
         self.assertTrue(account["is_active"])
         with psycopg.connect(self.test_dsn) as conn:
-            stored_hash = conn.execute("SELECT password_hash FROM users").fetchone()[0]
+            stored_hash = conn.execute("SELECT password_hash FROM users WHERE id <> 1000").fetchone()[0]
         self.assertTrue(stored_hash.startswith("$argon2id$"))
         self.assertNotIn(credentials["password"], stored_hash)
         self.assertTrue(security.verify_password(credentials["password"], stored_hash))
@@ -443,7 +465,7 @@ class HelpdeskApiTest(unittest.TestCase):
             for token in (None, "invalid", damaged, expired, wrong_audience,
                           security.issue_access_token(999)):
                 with self.subTest(token_present=token is not None):
-                    headers = {"Authorization": f"Bearer {token}"} if token else {}
+                    headers = {"Authorization": f"Bearer {token}" if token else ""}
                     response = self.client.get("/users/me", headers=headers)
                     self.assertEqual(response.status_code, 401)
                     self.assertEqual(response.headers["www-authenticate"], "Bearer")
@@ -466,6 +488,45 @@ class HelpdeskApiTest(unittest.TestCase):
             result = self.client.post("/auth/login", json=credentials)
         self.assertEqual(result.status_code, 503)
         self.assertEqual(result.json(), {"detail": "Authentication is not configured"})
+
+    def test_ticket_permissions_change_with_database_role(self):
+        _, owner = self.auth_account()
+        competitor = self.client.post("/auth/register", json={
+            "email": "other@example.com", "password": token_urlsafe(24), "role": "admin",
+        }).json()
+        self.assertEqual(competitor["role"], "user")
+        owner_headers = self.bearer_headers(owner["id"])
+        other_headers = self.bearer_headers(competitor["id"])
+        data = {"title": "Restricted ticket", "description": "Owned by student", "owner_id": competitor["id"]}
+        created = self.client.post("/tickets", headers=owner_headers, json=data)
+        self.assertEqual(created.status_code, 201)
+        ticket = created.json()
+        self.assertEqual(ticket["owner_id"], owner["id"])
+        path = f"/tickets/{ticket['id']}"
+        self.assertEqual(self.client.get(path, headers={"Authorization": ""}).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=owner_headers).status_code, 200)
+        for method, suffix, kwargs in (
+            ("GET", "", {}), ("PATCH", "", {"json": {"title": "No access"}}),
+            ("DELETE", "", {}), ("GET", "/comments", {}),
+            ("POST", "/comments", {"json": {"text": "No access"}}),
+        ):
+            response = self.client.request(method, path + suffix, headers=other_headers, **kwargs)
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.get("/tickets", headers=other_headers).json()["total"], 0)
+        self.assertEqual(self.client.get(f"/tickets?owner_id={owner['id']}", headers=other_headers).json()["total"], 0)
+        self.assertEqual(self.client.get("/tickets/count", headers=other_headers).json(), {"count": 0})
+        self.assertEqual(self.client.patch(path, headers=owner_headers, json={"owner_id": None}).status_code, 403)
+        for status in ("IN_PROGRESS", "RESOLVED"):
+            self.assertEqual(self.client.patch(path, headers=owner_headers, json={"status": status}).status_code, 200)
+        self.assertEqual(self.client.patch(path, headers=owner_headers, json={"status": "CLOSED"}).status_code, 403)
+        with psycopg.connect(self.test_dsn) as conn:
+            conn.execute("UPDATE users SET role = 'admin' WHERE id = %s", (competitor["id"],))
+        self.assertEqual(self.client.get(path, headers=other_headers).status_code, 200)
+        self.assertEqual(self.client.patch(path, headers=other_headers, json={"status": "CLOSED"}).status_code, 200)
+        self.assertEqual(self.client.patch(path, headers=owner_headers, json={"status": "IN_PROGRESS"}).status_code, 403)
+        with psycopg.connect(self.test_dsn) as conn:
+            conn.execute("UPDATE users SET role = 'user' WHERE id = %s", (competitor["id"],))
+        self.assertEqual(self.client.get(path, headers=other_headers).status_code, 403)
 
 
 if __name__ == "__main__":

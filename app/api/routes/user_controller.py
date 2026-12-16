@@ -6,7 +6,7 @@ from app.core.security import CurrentUser
 from app.models.models import User
 from app.models.schemas import AccountDto, NewUserRequest, UserDto
 
-router = APIRouter()
+router = APIRouter(prefix="/users")
 
 
 @router.post("", status_code=201)

@@ -1,27 +1,33 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 
 from app.core.database import DbSession
+from app.core.event_logging import write_ticket_created
+from app.core.security import TicketActor
 from app.models.schemas import (
     CommentDto, CommentListItem, NewCommentRequest, NewTicketRequest,
     TicketDto, TicketFilters, TicketPage, UpdateTicketRequest,
 )
 from app.services.ticket_service import TicketService
 
-router = APIRouter()
+router = APIRouter(prefix="/tickets")
 
 
-def get_ticket_service(session: DbSession) -> TicketService:
-    return TicketService(session)
+def get_ticket_service(session: DbSession, actor: TicketActor) -> TicketService:
+    return TicketService(session, actor)
 
 
 TicketServiceDep = Annotated[TicketService, Depends(get_ticket_service)]
 
 
 @router.post("", status_code=201)
-def create_ticket(ticket: NewTicketRequest, ticket_service: TicketServiceDep) -> TicketDto:
-    return ticket_service.create_ticket(ticket)
+def create_ticket(
+    ticket: NewTicketRequest, ticket_service: TicketServiceDep, tasks: BackgroundTasks
+) -> TicketDto:
+    result = ticket_service.create_ticket(ticket)
+    tasks.add_task(write_ticket_created, result.id)
+    return result
 
 
 @router.get("")
